@@ -6,7 +6,7 @@ National Statistics Institute) is supported.
 
 [![Python Version](https://img.shields.io/badge/python-3.9+-blue.svg)](https://python.org)
 [![License](https://img.shields.io/badge/license-EUPL%20v1.2-blue.svg)](https://joinup.ec.europa.eu/collection/eupl/eupl-text-eupl-12)
-[![Version](https://img.shields.io/badge/version-1.0.5-green.svg)](https://github.com/BeeGroup-cimne/social_ES)
+[![Version](https://img.shields.io/badge/version-1.0.6-green.svg)](https://github.com/BeeGroup-cimne/social_ES)
 
 ## 🎯 Overview
 
@@ -425,6 +425,10 @@ Depending on the function, cached files may be `.tsv`, `.parquet`, or `.pkl` (fo
 **Cartography is the big one**: the first call to `AdministrativeBoundaries` for a year downloads a ~60 MB shapefile and
 writes one GeoParquet per level under `{wd}/INE/AdministrativeBoundaries/`, about 345 MB per year in total, in exchange
 for every later call being a local read. Maps are written to `{wd}/INE/Maps/` unless `output_file` says otherwise.
+
+**Offline use**: once a dataset is cached it is read without contacting INE, so a complete cache keeps working while
+www.ine.es is down. The population and the education and employment censuses only read INE's index when a province
+file is missing, and the boundaries fall back to the cached years when INE's cartography page cannot be reached.
 
 **Cache versions**: some cache files carry a `_v2`/`_v3` suffix. When a parsing fix makes previously cached data wrong,
 the suffix is bumped so the next call rebuilds it instead of silently reusing bad values; the superseded file is left in

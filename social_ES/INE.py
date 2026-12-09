@@ -472,6 +472,34 @@ def HouseholdIncomeDistributionAtlas(wd, municipality_code=None, years=None):
         "Census tracts": sections
     })
 
+def _inebase_census_csv_urls(sections_link, label):
+    """Per-province CSV download links of a census published in INEbase.
+
+    Scrapes the census' INEbase index (``sections_link``, e.g. ``"?padre=11100"``):
+    the last section of the index, then one page per province with its "Export"
+    tables. Returns one list of CSV links per province, in the index order the
+    cached ``{i}_v2.parquet`` files are numbered by. Only called when a province
+    file is missing, so a cached census never depends on www.ine.es being up.
+    """
+    print(f"Reading the metadata to gather the INE {label}", file=sys.stdout)
+    base_link = "https://www.ine.es/dynt3/inebase/es/index.htm"
+    req = request_with_retries(f"{base_link}{sections_link}", headers={'User-Agent': 'Chrome/51.0.2704.103'})
+    sections_link = get_links_that_contain("capsel", req.text)[-1]
+    req = request_with_retries(f"{base_link}{sections_link}", headers={'User-Agent': 'Chrome/51.0.2704.103'})
+    urls = get_links_that_contain("capsel", req.text)
+    urls = urls[urls.index(sections_link) + 1:]
+    g_ids = []
+
+    for url in urls:
+        req = request_with_retries(f'{base_link}{url}', headers={'User-Agent': 'Mozilla/5'})
+        x = [re.search(r'(t=)(?P<x>\w+)(&L)', link).group('x') for link in
+             get_links_that_contain("Export", req.text)]
+        if x != []:
+            g_ids.append(x)
+
+    return [[f"https://www.ine.es/jaxi/files/t/es/csv_bd/{id}.csv?nocab=1" for id in ids] for ids in g_ids]
+
+
 def EducationAndEmploymentCensus(wd, municipality_code=None, years=None, mode="relative"):
     """Educational attainment and labour force status, by census tract.
 
@@ -503,29 +531,15 @@ def EducationAndEmploymentCensus(wd, municipality_code=None, years=None, mode="r
     g_df = pd.DataFrame()
     province_codes = [i + 1 for i in list(range(52))]
 
-    print("Reading the metadata to gather the INE education and employment census", file=sys.stdout)
-    base_link = "https://www.ine.es/dynt3/inebase/es/index.htm"
-    sections_link = "?padre=10613&capsel=10614"
-    req = request_with_retries(f"{base_link}{sections_link}", headers={'User-Agent': 'Chrome/51.0.2704.103'})
-    sections_link = get_links_that_contain("capsel", req.text)[-1]
-    req = request_with_retries(f"{base_link}{sections_link}", headers={'User-Agent': 'Chrome/51.0.2704.103'})
-    urls = get_links_that_contain("capsel", req.text)
-    urls = urls[urls.index(sections_link) + 1:]
-    g_ids = []
-
-    for url in urls:
-        req = request_with_retries(f'{base_link}{url}', headers={'User-Agent': 'Mozilla/5'})
-        x = [re.search(r'(t=)(?P<x>\w+)(&L)', link).group('x') for link in
-             get_links_that_contain("Export", req.text)]
-        if x != []:
-            g_ids.append(x)
-
-    g_urls = [[f"https://www.ine.es/jaxi/files/t/es/csv_bd/{id}.csv?nocab=1" for id in ids] for ids in g_ids]
+    # Scraped lazily, on the first province file missing from the cache.
+    g_urls = None
 
     for pc in tqdm(province_codes, desc="Downloading data from INE..."):
         filename = f"{path}/{pc-1}_{mode}_v2.parquet"
 
         if not os.path.exists(filename):
+            if g_urls is None:
+                g_urls = _inebase_census_csv_urls("?padre=10613&capsel=10614", "education and employment census")
             # g_df = pd.DataFrame()
             # for urls in tqdm(g_urls, desc="Downloading files from INE..."):
 
@@ -734,29 +748,15 @@ def PopulationCensus(wd, municipality_code=None, years=None):
     g_df = pd.DataFrame()
     province_codes = [i + 1 for i in list(range(52))]
 
-    print("Reading the metadata to gather the INE population census", file=sys.stdout)
-    base_link = "https://www.ine.es/dynt3/inebase/es/index.htm"
-    sections_link = "?padre=11100"
-    req = request_with_retries(f"{base_link}{sections_link}", headers={'User-Agent': 'Chrome/51.0.2704.103'})
-    sections_link = get_links_that_contain("capsel", req.text)[-1]
-    req = request_with_retries(f"{base_link}{sections_link}", headers={'User-Agent': 'Chrome/51.0.2704.103'})
-    urls = get_links_that_contain("capsel", req.text)
-    urls = urls[urls.index(sections_link) + 1:]
-    g_ids = []
-
-    for url in urls:
-        req = request_with_retries(f'{base_link}{url}', headers={'User-Agent': 'Mozilla/5'})
-        x = [re.search(r'(t=)(?P<x>\w+)(&L)', link).group('x') for link in
-             get_links_that_contain("Export", req.text)]
-        if x != []:
-            g_ids.append(x)
-
-    g_urls = [[f"https://www.ine.es/jaxi/files/t/es/csv_bd/{id}.csv?nocab=1" for id in ids] for ids in g_ids]
+    # Scraped lazily, on the first province file missing from the cache.
+    g_urls = None
 
     for pc in tqdm(province_codes, desc="Downloading data from INE..."):
         filename = f"{path}/{pc-1}_v2.parquet"
 
         if not os.path.exists(filename):
+            if g_urls is None:
+                g_urls = _inebase_census_csv_urls("?padre=11100", "population census")
             # g_df = pd.DataFrame()
             # for urls in tqdm(g_urls, desc="Downloading files from INE..."):
 
@@ -2807,6 +2807,10 @@ def EssentialCharacteristicsOfPopulationAndHouseholds(
     The survey samples households; what this returns is an extrapolation of it onto
     every building, not a census of each one.
 
+    INE publishes the survey at municipality level for only about 147 municipalities
+    (mostly the larger ones; in the province of Lleida only Lleida city). Buildings in
+    any other municipality get no data, and the municipalities concerned are reported.
+
     Needs a building layer to extrapolate onto, from `hypercadaster_ES
     <https://github.com/BeeGroup-cimne/hypercadaster_ES>`_.
 
@@ -3158,6 +3162,15 @@ def EssentialCharacteristicsOfPopulationAndHouseholds(
     cases_df["Municipios"] = exogenous_df["ine_code"]
     cases_df["building_reference"] = exogenous_df["building_reference"]
     cases_df.set_index("building_reference", inplace=True)
+
+    # INE publishes this survey at municipality level for ~147 municipalities only;
+    # buildings elsewhere get no rows, so say which ones rather than return silently empty frames.
+    published_municipalities = {m for tables in dfs.values() for t in tables for m in t["Municipios"].unique()}
+    unpublished = sorted(set(cases_df["Municipios"].dropna().unique()) - published_municipalities)
+    if unpublished:
+        print("social_ES: INE does not publish the essential characteristics of population and "
+              f"households for municipalities {', '.join(map(str, unpublished))}; their buildings "
+              "will have no data", file=sys.stdout)
 
     total_element_of_variables = {
         'Lugar de trabajo/estudio': 'Total',
@@ -4484,14 +4497,39 @@ def AvailableBoundaryYears():
     return dict(_BOUNDARY_YEAR_URLS)
 
 
-def _resolve_boundary_year(year=None):
+def _cached_boundary_years(wd, level):
+    """The years whose `level` boundaries are already cached under `wd`."""
+    if wd is None:
+        return []
+    path = os.path.join(wd, "INE/AdministrativeBoundaries")
+    if not os.path.isdir(path):
+        return []
+    pattern = re.compile(rf"^{re.escape(_BOUNDARY_LEVEL_FILES[level])}_(\d{{4}})\.parquet$")
+    return sorted(int(m.group(1)) for m in map(pattern.match, os.listdir(path)) if m)
+
+
+def _resolve_boundary_year(year=None, cached_years=()):
     """Return the published cartography year to use for `year`.
 
     An unpublished year falls back to the closest published one, preferring the
     earlier of two equally distant years, since a boundary revision applies from
     its year onwards.
+
+    A year in `cached_years` is used without asking INE, and when INE cannot be
+    reached the cached years stand in for the published ones, so cached
+    boundaries can be read offline.
     """
-    available = AvailableBoundaryYears()
+    if year is not None and int(year) in cached_years:
+        return int(year)
+
+    try:
+        available = AvailableBoundaryYears()
+    except RuntimeError as error:
+        if not cached_years:
+            raise
+        print(f"INE's cartography page is unreachable ({error}); "
+              f"choosing among the cached years {list(cached_years)}", file=sys.stdout)
+        available = {cached: None for cached in sorted(cached_years)}
 
     if year is None:
         return max(available)
@@ -4674,7 +4712,7 @@ def AdministrativeBoundaries(wd, year=None, level="Census tracts", municipality_
     gpd = _require_geopandas()
 
     level = _resolve_boundary_level(level)
-    year = _resolve_boundary_year(year)
+    year = _resolve_boundary_year(year, _cached_boundary_years(wd, level))
 
     path = path_creator("INE/AdministrativeBoundaries", wd)
     filename = f"{path}/{_BOUNDARY_LEVEL_FILES[level]}_{year}.parquet"
@@ -4879,7 +4917,7 @@ def BoundaryTiles(wd, year=None, level="Census tracts"):
         One of the five levels `AdministrativeBoundaries` returns.
     """
     level = _resolve_boundary_level(level)
-    year = _resolve_boundary_year(year)
+    year = _resolve_boundary_year(year, _cached_boundary_years(wd, level))
 
     path = path_creator("INE/AdministrativeBoundaries", wd)
     filename = f"{path}/{_BOUNDARY_LEVEL_FILES[level]}_{year}_v{_PMTILES_FORMAT}.pmtiles"
@@ -6781,7 +6819,8 @@ def MapVariable(data, variable=None, wd=None, level=None, year=None, boundaries_
 
     # Geometry ----------------------------------------------------------------
     boundaries_year = _resolve_boundary_year(boundaries_year if boundaries_year is not None
-                                             else (max(years) if years else None))
+                                             else (max(years) if years else None),
+                                             _cached_boundary_years(wd, level))
 
     filters = {}
     for column, argument in _MAP_BOUNDARY_FILTERS.items():
