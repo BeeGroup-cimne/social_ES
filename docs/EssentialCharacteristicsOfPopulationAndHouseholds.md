@@ -10,6 +10,8 @@ The 2021 census survey of living conditions, extrapolated to the individual buil
 INE.EssentialCharacteristicsOfPopulationAndHouseholds(wd, hypercadaster_ES_input_pkl_file=None, hypercadaster_ES_input_gdf=None)
 ```
 
+> **Coverage:** INE publishes this survey at municipality level for only about 147 municipalities, mostly the larger ones (in the province of Lleida, only Lleida city). Buildings in any other municipality get no data, and the function prints which municipalities those are.
+
 ## What it returns
 
 A dict of **70 DataFrames**, one per topic. Every one of them holds 9,837 rows — one per building — and is keyed by the building reference.
